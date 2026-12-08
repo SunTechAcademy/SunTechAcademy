@@ -1,0 +1,17 @@
+{
+  "name": "suntech-attendbot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "secrets:stage": "node scripts/stage-secrets.js",
+    "start": "node --env-file-if-exists=.env lib/main.js",
+    "migrate": "node --env-file-if-exists=.env lib/migrate.js",
+    "status": "node --env-file-if-exists=.env lib/status.js",
+    "reconcile": "node --env-file-if-exists=.env lib/reconcile.js",
+    "test": "node --test test/*.test.js",
+    "test:integration": "node --test test/*.integration.js"
+  },
+  "dependencies": { "@slack/bolt": "5.2.0", "node-fetch": "2.7.0", "pg": "8.16.3" }
+}

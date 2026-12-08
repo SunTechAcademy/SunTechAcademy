@@ -1,7 +1,13 @@
 # syntax = docker/dockerfile:experimental
 
 ARG PHP_VERSION=8.2
-ARG NODE_VERSION=18
+ARG NODE_VERSION=24
+# Build the Bot separately, then share the existing PHP/Nginx Machine at runtime.
+FROM node:24-bookworm-slim AS attendbot_dependencies
+WORKDIR /attendbot
+COPY attendbot/package.json attendbot/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
 FROM ubuntu:22.04 as base
 LABEL fly_launch_runtime="laravel"
 
@@ -75,8 +81,8 @@ RUN composer install --optimize-autoloader --no-dev \
 
 
 # Multi-stage build: Build static assets
-# This allows us to not include Node within the final container
-FROM node:${NODE_VERSION} as node_modules_go_brrr
+# Frontend build tooling is separate from the AttendBot runtime.
+FROM node:${NODE_VERSION}-bookworm-slim as node_modules_go_brrr
 
 RUN mkdir /app
 
@@ -121,6 +127,12 @@ COPY --from=node_modules_go_brrr /app/public /var/www/html/public-npm
 RUN rsync -ar /var/www/html/public-npm/ /var/www/html/public/ \
     && rm -rf /var/www/html/public-npm \
     && chown -R www-data:www-data /var/www/html
+
+# Node runtime and Bot dependencies only (no npm/dev server at runtime).
+COPY --from=attendbot_dependencies /usr/local/bin/node /usr/local/bin/node
+COPY --from=attendbot_dependencies --chown=www-data:www-data /attendbot/node_modules /var/www/html/attendbot/node_modules
+# Verify runtime compatibility with Ubuntu/PHP base during the build.
+RUN node --version && node -e "require('/var/www/html/attendbot/node_modules/@slack/bolt')"
 
 # 5. Setup Entrypoint
 EXPOSE 8080

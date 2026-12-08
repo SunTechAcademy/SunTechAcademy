@@ -224,7 +224,7 @@ Nginxの起動を待機します（`.fly/start-nginx.sh`）。単なるファイ
 固定秒数のsleepでは、古いソケットや起動速度の差を判定できません。
 30秒以内に準備できない場合は起動を失敗させ、Supervisorの再試行に委ねます。
 また、Fly.ioのHTTPチェックはLaravelの `/up` を確認します。
-`min_machines_running = 0` のため初回アクセスの起動待ち時間は残りますが、
+AttendBot導入前の `min_machines_running = 0` では初回アクセスの起動待ち時間が残りますが、
 今回ログで確認した「FPMのソケット生成前にNginxがリクエストを受ける」問題を防ぎます。
 
 起動待ち処理のテスト（Python 3 / PHP CLIが必要）：
@@ -232,3 +232,10 @@ Nginxの起動を待機します（`.fly/start-nginx.sh`）。単なるファイ
 ```bash
 python3 src/tests/infrastructure/test_start_nginx.py
 ```
+
+## Slack勤怠Bot（AttendBot）
+
+既存のSunTechAcademy Machine内で、SupervisorがWebとは別プロセスのAttendBotを動かします。
+コード・ローカル設定は `src/attendbot/` です。別アプリや追加のworker Machineは使用しません。
+Socket Mode接続維持のため、既存の東京Machineを最低1台常時稼働する設定です。
+[AttendBotの運用手順](src/attendbot/README.md) を参照してください。初期配備では実送信は無効です。

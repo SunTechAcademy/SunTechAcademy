@@ -26,3 +26,8 @@ fly.toml
 **/.DS_Store
 **/Thumbs.db
 public/hot
+
+# AttendBot secrets must never enter the shared web image.
+**/.env
+**/.env.*
+attendbot/test

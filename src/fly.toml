@@ -5,11 +5,13 @@
 
 app = 'suntechacademy'
 primary_region = 'nrt'
+kill_signal = 'SIGTERM'
+kill_timeout = 30
 console_command = 'php /var/www/html/artisan tinker'
 
 [build]
   [build.args]
-    NODE_VERSION = '18'
+    NODE_VERSION = '24'
     PHP_VERSION = '8.2'
 
 [env]
@@ -22,6 +24,10 @@ console_command = 'php /var/www/html/artisan tinker'
   DB_DATABASE = 'postgres'
   DB_USERNAME = 'postgres.qqvprswgdkkmjpjlctdw'
 
+  # AttendBot is enabled explicitly through Secrets after deployment checks.
+  ATTENDBOT_ENABLED = 'false'
+  ATTENDBOT_DB_SSL = 'true'
+
   APP_ENV = 'production'
   LOG_CHANNEL = 'stderr'
   LOG_LEVEL = 'info'
@@ -29,12 +35,17 @@ console_command = 'php /var/www/html/artisan tinker'
   SESSION_DRIVER = 'cookie'
   SESSION_SECURE_COOKIE = 'true'
 
+# Only creates AttendBot tables; no Laravel table changes.
+[deploy]
+  release_command = 'node /var/www/html/attendbot/lib/migrate-on-deploy.js'
+
+# Keep one existing Tokyo Machine running for the Socket Mode connection.
 [http_service]
   internal_port = 8080
   force_https = true
   auto_stop_machines = true
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes = ['app']
 
 # Route traffic only after nginx, PHP-FPM and Laravel can serve requests.

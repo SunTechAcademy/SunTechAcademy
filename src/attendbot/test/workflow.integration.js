@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { database, migrate, transaction, enqueue } from '../lib/db.js';
 import { AttendBot } from '../lib/engine.js';
 import { Delivery } from '../lib/delivery.js';
+import { config } from '../lib/config.js';
 
 // Refuse destructive setup against anything other than this disposable loopback DB.
 const url = process.env.ATTENDBOT_TEST_DATABASE_URL;
@@ -24,6 +25,42 @@ async function start() { await engine.schedule(now); await drain(); return promp
 test('PostgreSQL integration with mocked Slack only', async t => {
   try {
     await migrate(pool); await migrate(pool);
+    await t.test('DM-only roster sends five prompts and processes all five owners', async () => {
+      await clear();
+      const members = config({}).members;
+      const e = new AttendBot(pool, { ...cfg, members, group: null });
+      const d = new Delivery(e, fakeSlack);
+      await e.schedule(now); await drain(d);
+      assert.deepEqual(new Set(sent.map(m => m.channel)), new Set(members.map(m => m.id)));
+      assert.equal(reactions.length, 15);
+      for (const prompt of await prompts()) {
+        assert.equal(await e.reaction(reaction(prompt, 'home', prompt.user_id), `dm-${prompt.user_id}`, now), true);
+      }
+      await drain(d);
+      assert.equal(sent.filter(m => m.channel === cfg.record).length, 5);
+      await e.schedule(new Date('2030-01-07T10:05:00+09:00')); await drain(d);
+      assert.ok(!sent.some(m => m.text.includes('未回答')));
+      await e.schedule(new Date('2030-01-07T17:30:00+09:00')); await drain(d);
+      assert.equal((await prompts('evening')).length, 5);
+      assert.ok(!sent.some(m => m.channel === cfg.group));
+    });
+    await t.test('disabled group ignores old reactions/buttons and cancels queued group delivery', async () => {
+      await clear();
+      const [, group] = await start();
+      await engine.reaction(reaction(group, 'late'), 'old-late', now); await drain();
+      const b = (await pool.query('SELECT * FROM attendbot.late_buttons')).rows[0];
+      const e = new AttendBot(pool, { ...cfg, group: null });
+      assert.equal(await e.reaction(reaction(group, 'home'), 'disabled-group', now), false);
+      assert.equal(await e.arrival({ user: { id: cfg.members[0].id }, channel: { id: group.channel }, container: { message_ts: b.message_ts }, actions: [{ action_id: 'attend_eta_0', value: `${b.id}:0` }] }, now), false);
+      await transaction(pool, async c => {
+        await enqueue(c, 'old-group-reply', { channel: cfg.group, text: 'old reply' }, {});
+        await enqueue(c, 'old-group-reaction', { channel: cfg.group, timestamp: group.message_ts, name: cfg.emojis.home }, {}, { method: 'reactions.add' });
+      });
+      const counts = [sent.length, reactions.length];
+      await drain(new Delivery(e, fakeSlack));
+      assert.deepEqual([sent.length, reactions.length], counts);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM attendbot.outbox WHERE id IN ('old-group-reply','old-group-reaction') AND status='cancelled'")).rows[0].n, 2);
+    });
     await t.test('8:00 produces one DM and one group prompt across concurrent workers and restart', async () => {
       await clear();
       const other = new AttendBot(otherPool, cfg);
@@ -34,18 +71,32 @@ test('PostgreSQL integration with mocked Slack only', async t => {
       assert.ok(sent.every(m => !m.text.startsWith('【動作確認】')));
       await new AttendBot(otherPool, cfg).schedule(now); await drain(); assert.equal(sent.length, 2);
     });
-    await t.test('weekends and before schedule do not post; evening creates only DM with leave emoji', async () => {
+    await t.test('17:30 sends DM and group once; earlier times and weekends do not send checkout', async () => {
       await clear();
       await engine.schedule(new Date('2030-01-05T08:00:00+09:00'));
       await engine.schedule(new Date('2030-01-07T07:59:59+09:00')); await drain(); assert.equal(sent.length, 0);
-      await engine.schedule(new Date('2030-01-07T17:30:00+09:00')); await drain();
-      assert.equal(sent.length, 1); assert.equal(sent[0].channel, cfg.members[0].id);
-      assert.equal(reactions[0].name, cfg.emojis.leave);
-      const [p] = await prompts('evening');
+      await engine.schedule(new Date('2030-01-05T17:30:00+09:00'));
+      await engine.schedule(new Date('2030-01-07T17:00:00+09:00'));
+      await engine.schedule(new Date('2030-01-07T17:29:59+09:00')); await drain();
+      assert.equal(sent.length, 0);
+      const evening = new Date('2030-01-07T17:30:00+09:00');
+      await Promise.all([engine.schedule(evening), new AttendBot(otherPool, cfg).schedule(evening)]);
+      await drain();
+      await new AttendBot(otherPool, cfg).schedule(new Date('2030-01-07T18:12:00+09:00')); await drain();
+      assert.equal(sent.length, 2);
+      assert.deepEqual(new Set(sent.map(m => m.channel)), new Set([cfg.members[0].id, cfg.group]));
+      assert.equal(reactions.length, 2);
+      assert.ok(reactions.every(r => r.name === cfg.emojis.leave));
+      const [p, group] = await prompts('evening');
       assert.equal(await engine.reaction(reaction(p, 'home'), 'bad-evening', now), false);
       await engine.reaction(reaction(p, 'leave'), 'leave', now); await drain();
       assert.ok(sent.some(m => m.channel === p.channel && m.text.includes('今日もお疲れ様でした！')));
       assert.ok(sent.some(m => m.channel === cfg.record && m.text.includes('退勤') && m.text.includes('JST')));
+      const e = new AttendBot(pool, { ...cfg, members: [...cfg.members, { id: 'UTESTONLY', name: 'test fixture' }] });
+      assert.equal(await e.reaction(reaction(group, 'leave', 'UTESTONLY'), 'group-checkout', now), true);
+      await drain();
+      assert.ok(sent.some(m => m.channel === cfg.group && m.thread_ts === group.message_ts && m.text.includes('<@UTESTONLY>さん！今日もお疲れ様でした！')));
+      assert.ok(sent.some(m => m.channel === cfg.record && m.text.includes('<@UTESTONLY>') && m.text.includes('退勤')));
     });
     await t.test('DM owner and source validation, event redelivery and duplicate status', async () => {
       await clear(); const [dm] = await start();
@@ -56,7 +107,7 @@ test('PostgreSQL integration with mocked Slack only', async t => {
       await engine.reaction(reaction(dm,'home'),'home-2',now); await drain();
       assert.equal((await pool.query('SELECT * FROM attendbot.history')).rowCount, 1);
       assert.ok(sent.some(m => m.channel === dm.channel && m.text.includes('<@U08FPM79JFL>さん！今日も頑張ってください！')));
-      await engine.schedule(new Date('2030-01-07T09:05:00+09:00')); await drain();
+      await engine.schedule(new Date('2030-01-07T10:05:00+09:00')); await drain();
       assert.ok(!sent.some(m => m.text.includes('未回答')));
     });
     await t.test('group responder is dynamic; registered second test fixture is not production roster', async () => {
@@ -84,7 +135,7 @@ test('PostgreSQL integration with mocked Slack only', async t => {
       const fresh = (await pool.query('SELECT * FROM attendbot.late_buttons WHERE selected_at IS NULL')).rows[0];
       await engine.reaction(reaction(group,'client',cfg.members[0].id,30),'client-after-late',now);
       assert.equal(await engine.arrival({ ...body, container: { message_ts: fresh.message_ts }, actions: [{ action_id: 'attend_eta_0', value: `${fresh.id}:0` }] },now),false);
-      await engine.schedule(new Date('2030-01-07T09:05:00+09:00')); await drain();
+      await engine.schedule(new Date('2030-01-07T10:05:00+09:00')); await drain();
       assert.ok(!sent.some(m => m.text.includes('未回答')));
     });
     await t.test('all four ETA values persist; unselected buttons survive worker recreation', async () => {
@@ -104,14 +155,21 @@ test('PostgreSQL integration with mocked Slack only', async t => {
       assert.equal(await e.reaction(reaction(dm,'home','UTESTONLY'),'wrong-dm-owner',now),false);
       assert.equal((await pool.query('SELECT * FROM attendbot.history')).rowCount,0);
     });
-    await t.test('9:05 reminders and unanswered record happen once and are cancelled if answered before delivery', async () => {
+    await t.test('10:05 unanswered report goes only to record channel once and are cancelled if answered before delivery', async () => {
       await clear(); await start();
-      await engine.schedule(new Date('2030-01-07T09:04:59+09:00')); await drain(); assert.equal(sent.length, 2);
-      await engine.schedule(new Date('2030-01-07T09:05:00+09:00')); await drain();
-      await engine.schedule(new Date('2030-01-07T09:06:00+09:00')); await drain();
-      assert.equal(sent.filter(m => m.text.includes('未回答')).length, 2);
-      await clear(); const [dm] = await start();
       await engine.schedule(new Date('2030-01-07T09:05:00+09:00'));
+      await engine.schedule(new Date('2030-01-07T10:04:59+09:00')); await drain(); assert.equal(sent.length, 2);
+      await engine.schedule(new Date('2030-01-07T10:05:00+09:00')); await drain();
+      await engine.schedule(new Date('2030-01-07T10:06:00+09:00')); await drain();
+      assert.equal(sent.filter(m => m.text.includes('未回答')).length, 1);
+      assert.ok(sent.filter(m => m.text.includes('未回答')).every(m => m.channel === cfg.record));
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM attendbot.history WHERE state='unanswered'")).rows[0].n, 1);
+      await transaction(pool, c => enqueue(c, 'legacy-reminder', { channel: 'DOLD', text: 'old reminder' }, { reminder: true, date: '2030-01-07', user: cfg.members[0].id }));
+      await drain();
+      assert.equal((await pool.query("SELECT status FROM attendbot.outbox WHERE id='legacy-reminder'")).rows[0].status, 'cancelled');
+      assert.ok(!sent.some(m => m.channel === 'DOLD'));
+      await clear(); const [dm] = await start();
+      await engine.schedule(new Date('2030-01-07T10:05:00+09:00'));
       await engine.reaction(reaction(dm,'home'),'answered-before-reminder',now); await drain();
       assert.ok(!sent.some(m => m.text.includes('未回答')));
     });

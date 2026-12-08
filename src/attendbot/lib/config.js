@@ -7,8 +7,8 @@ export function config(env = process.env) {
   const emojis = { home: env.ATTENDBOT_EMOJI_HOME, client: env.ATTENDBOT_EMOJI_CLIENT, late: env.ATTENDBOT_EMOJI_LATE, leave: env.ATTENDBOT_EMOJI_LEAVE };
   if (enabled && (Object.values(emojis).some(e => !e || !/^[a-zA-Z0-9_+-]+$/.test(e)) || new Set(Object.values(emojis)).size !== 4)) throw new Error('Configure four distinct Slack emoji names');
   if (enabled && (!env.SLACK_BOT_TOKEN || !env.SLACK_APP_TOKEN || !env.ATTENDBOT_DATABASE_URL)) throw new Error('Missing required AttendBot secrets');
-  const group = env.ATTENDBOT_GROUP_CHANNEL || 'C0CQ6AN3C94';
+  const group = env.ATTENDBOT_GROUP_ENABLED === 'true' ? (env.ATTENDBOT_GROUP_CHANNEL || 'C0CQ6AN3C94') : null;
   const record = env.ATTENDBOT_RECORD_CHANNEL || 'C08GMH7BLHL';
-  if (![group, record].every(c => /^C[A-Z0-9]+$/.test(c)) || group === record) throw new Error('Invalid or overlapping channel configuration');
+  if (![group, record].filter(c => c !== null).every(c => /^C[A-Z0-9]+$/.test(c)) || group === record) throw new Error('Invalid or overlapping channel configuration');
   return { enabled, members, emojis, group, record, botToken: env.SLACK_BOT_TOKEN, appToken: env.SLACK_APP_TOKEN };
 }

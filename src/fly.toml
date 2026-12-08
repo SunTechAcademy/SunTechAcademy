@@ -27,6 +27,7 @@ console_command = 'php /var/www/html/artisan tinker'
   # AttendBot is enabled explicitly through Secrets after deployment checks.
   ATTENDBOT_ENABLED = 'false'
   ATTENDBOT_DB_SSL = 'true'
+  ATTENDBOT_GROUP_ENABLED = 'false'
 
   APP_ENV = 'production'
   LOG_CHANNEL = 'stderr'

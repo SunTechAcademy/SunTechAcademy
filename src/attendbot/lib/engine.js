@@ -13,7 +13,7 @@ export class AttendBot {
     if (!force && !weekday) return;
     const due = force ? [force] : [
       ...(minute >= 480 && minute < 720 ? ['morning'] : []),
-      ...(minute >= 545 && minute < 720 ? ['reminder'] : []),
+      ...(minute >= 605 && minute < 720 ? ['reminder'] : []),
       ...(minute >= 1050 && minute < 1440 ? ['evening'] : []),
     ];
     await transaction(this.pool, async c => {
@@ -26,13 +26,13 @@ export class AttendBot {
             // Do not claim somebody is unanswered unless their morning DM was actually sent.
             const prompt = (await c.query(`SELECT * FROM attendbot.prompts WHERE work_date=$1 AND user_id=$2 AND period='morning' AND test_run=$3`, [date, member.id, this.testRun])).rows[0];
             if (!prompt) continue;
-            const key = this.key(date, member.id, 'reminder', prompt.channel);
-            await enqueue(c, key, { channel: prompt.channel, text: this.text('朝の勤務状況が未回答です。朝の確認メッセージにスタンプで回答してください。'), thread_ts: prompt.message_ts }, this.context({ reminder: true, date, user: member.id }), { expires });
+            const key = this.key(date, member.id, 'unanswered-report', this.cfg.record);
+            await enqueue(c, key, { channel: this.cfg.record, text: this.text(`<@${member.id}> | 朝の勤怠が未回答です（スタンプ未押下） | ${displayTime(now)}`) }, this.context({ unanswered: true, date, user: member.id, occurred: now.toISOString(), sourceChannel: prompt.channel, sourceTs: prompt.message_ts }), { expires });
           }
           continue;
         }
         const targets = this.cfg.members.map(m => ({ channel: m.id, user: m.id }));
-        if (phase === 'morning') targets.push({ channel: this.cfg.group, user: null });
+        if (this.cfg.group) targets.push({ channel: this.cfg.group, user: null });
         for (const target of targets) {
           const key = this.key(date, phase, target.user || 'group', target.channel);
           await enqueue(c, key, { channel: target.channel, text: this.text(phase === 'morning' ? MORNING : '本日の勤務が終わったら「退」のスタンプで教えてください。') }, this.context({ prompt: true, date, period: phase, user: target.user }), { expires });
@@ -47,6 +47,7 @@ export class AttendBot {
     return transaction(this.pool, async c => {
       const prompt = (await c.query('SELECT * FROM attendbot.prompts WHERE channel=$1 AND message_ts=$2 AND test_run=$3', [event.item.channel, event.item.ts, this.testRun])).rows[0];
       if (!prompt || prompt.work_date !== japanTime(now).date || (prompt.user_id && prompt.user_id !== event.user)) return false;
+      if (!prompt.user_id && prompt.channel !== this.cfg.group) return false;
       if ((prompt.period === 'evening') !== (state === 'leave')) return false;
       const id = eventId || `${event.user}:${event.item.channel}:${event.item.ts}:${event.reaction}:${event.event_ts}`;
       if (!(await c.query('INSERT INTO attendbot.events(id) VALUES($1) ON CONFLICT DO NOTHING RETURNING id', [id])).rowCount) return false;
@@ -81,6 +82,7 @@ export class AttendBot {
     return transaction(this.pool, async c => {
       const b = (await c.query('SELECT * FROM attendbot.late_buttons WHERE id=$1 AND test_run=$2', [match[1], this.testRun])).rows[0];
       // Bind the button to its owner, the actual Slack message, current date and attendance revision.
+      if (b?.channel.startsWith('C') && b.channel !== this.cfg.group) return false;
       if (!b || b.user_id !== body.user?.id || b.channel !== body.channel?.id || b.message_ts !== body.container?.message_ts || b.selected_at || b.work_date !== japanTime(now).date) return false;
       const eta = ETA[Number(match[2])];
       const updated = await c.query(`UPDATE attendbot.attendance SET eta=$1 WHERE work_date=$2 AND user_id=$3 AND test_run=$4 AND period='morning' AND state='late' AND revision=$5 RETURNING *`, [eta, b.work_date, b.user_id, this.testRun, b.revision]);

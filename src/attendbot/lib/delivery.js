@@ -12,7 +12,16 @@ export class Delivery {
         const row = (await c.query(`SELECT * FROM attendbot.outbox WHERE status='pending' AND available_at<=now()
           AND COALESCE(context->>'testRun','')=$1 ORDER BY created_at,id LIMIT 1 FOR UPDATE`, [this.engine.testRun])).rows[0];
         if (!row) return null;
+        // Discard queued group posts/replies/reactions when that destination is disabled.
+        if (row.payload.channel?.startsWith('C') && row.payload.channel !== this.engine.cfg.group && row.payload.channel !== this.engine.cfg.record) {
+          await c.query(`UPDATE attendbot.outbox SET status='cancelled',updated_at=now() WHERE id=$1`, [row.id]);
+          continue;
+        }
         if (row.context.reminder) {
+          await c.query(`UPDATE attendbot.outbox SET status='cancelled',updated_at=now() WHERE id=$1`, [row.id]);
+          continue;
+        }
+        if (row.context.unanswered) {
           const answered = await c.query(`SELECT 1 FROM attendbot.attendance WHERE work_date=$1 AND user_id=$2 AND period='morning' AND test_run=$3`, [row.context.date, row.context.user, this.engine.testRun]);
           if (answered.rowCount) { await c.query(`UPDATE attendbot.outbox SET status='cancelled',updated_at=now() WHERE id=$1`, [row.id]); continue; }
         }
@@ -54,7 +63,7 @@ export class Delivery {
         for (const state of states) await enqueue(c, `${job.id}:emoji:${state}`, { channel: result.channel, timestamp: result.ts, name: this.engine.cfg.emojis[state] }, this.engine.context(), { method: 'reactions.add', expires: job.expires_at });
       }
       if (ctx.button) await c.query('UPDATE attendbot.late_buttons SET message_ts=$1 WHERE id=$2', [result.ts, ctx.button]);
-      if (ctx.reminder) await this.engine.record(c, job.id, { date: ctx.date, user: ctx.user, state: 'unanswered', occurred: new Date(), channel: result.channel, ts: result.ts });
+      if (ctx.unanswered) await c.query(`INSERT INTO attendbot.history(id,work_date,user_id,state,occurred_at,source_channel,source_ts,test_run) VALUES($1,$2,$3,'unanswered',$4,$5,$6,$7) ON CONFLICT DO NOTHING`, [job.id, ctx.date, ctx.user, ctx.occurred, ctx.sourceChannel, ctx.sourceTs, this.engine.testRun]);
     });
     return true;
   }

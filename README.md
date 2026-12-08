@@ -239,3 +239,19 @@ python3 src/tests/infrastructure/test_start_nginx.py
 コード・ローカル設定は `src/attendbot/` です。別アプリや追加のworker Machineは使用しません。
 Socket Mode接続維持のため、既存の東京Machineを最低1台常時稼働する設定です。
 [AttendBotの運用手順](src/attendbot/README.md) を参照してください。初期配備では実送信は無効です。
+
+## Supabase接続時の断続的な500対策
+
+本番はSupabaseのtransaction pooler（6543）に接続しています。この方式では
+サーバー側の名前付きprepared statementをクエリ間で保持できないため、
+`src/config/database.php` のpgsqlで `PDO::ATTR_EMULATE_PREPARES => true` を指定しています。
+PDOによるパラメーターのバインド・エスケープは維持します。
+2026-12-08の本番ログで確認した `SQLSTATE[26000]: prepared statement does not exist`
+による500が対象です。他の原因のエラーを隠したり、更新要求を自動再実行したりはしません。
+配備時の既存 `config:cache` 処理で設定が反映されます。
+
+回帰検証は `src/tests/infrastructure/postgres_pooler.php` 冒頭の手順で実行します。
+使い捨てのローカルPostgreSQLのみを対象に、修正前の26000再現、修正後の30回連続実行、
+Laravelの値のバインドとトランザクション内の更新を確認します。
+
+参考：[Supabaseの接続方式とprepared statementの制約](https://supabase.com/docs/guides/database/connecting-to-postgres)

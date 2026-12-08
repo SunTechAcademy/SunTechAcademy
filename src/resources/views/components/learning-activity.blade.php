@@ -31,6 +31,6 @@
                 <span class="calendar-day {{ $logged ? 'is-logged' : '' }} {{ $isToday ? 'is-today' : '' }} {{ $date->greaterThan($today) ? 'is-future' : '' }}" title="{{ $date->format('Y/m/d') }}：{{ $logged ? 'ログインあり' : ($date->greaterThan($today) ? 'これから' : 'ログイン記録なし') }}" aria-label="{{ $date->format('n月j日') }} {{ $isToday ? '今日 ' : '' }}{{ $logged ? 'ログインあり' : ($date->greaterThan($today) ? 'これから' : 'ログイン記録なし') }}">{{ $day }}<small aria-hidden="true">{{ $logged ? '✓' : '' }}</small></span>
             @endfor
         </div>
-        <p class="calendar-legend"><span>✓ ログインした日</span><span>枠線：今日</span><span>記録基準：{{ config('app.timezone') }}</span></p>
+        <p class="calendar-legend"><span>✓ ログインした日</span><span>枠線：今日</span><span>記録基準：{{ config('app.timezone') }}（毎日{{ $resetHour }}:00切替）</span></p>
     </div>
 </section>

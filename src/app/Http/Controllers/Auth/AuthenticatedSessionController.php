@@ -29,10 +29,12 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
-        LoginHistory::firstOrCreate([
-            'user_id' => auth()->id(),
-            'login_date' => now()->format('Y-m-d'),
-        ]);
+        $userId = (int) Auth::guard('web')->id();
+        $recordedDate = LoginHistory::recordForUser($userId);
+        $request->session()->put(
+            LoginHistory::SESSION_RECORDED_KEY,
+            LoginHistory::sessionSignature($userId, $recordedDate)
+        );
 
         return redirect()->intended(route('dashboard', absolute: false));
     }

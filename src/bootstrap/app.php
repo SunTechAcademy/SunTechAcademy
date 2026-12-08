@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\RecordDailyLoginHistory;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -12,6 +13,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->web(append: [
+            RecordDailyLoginHistory::class,
+        ]);
+
         $middleware->redirectGuestsTo(function (Request $request) {
             // URLが /admin/ で始まる場合は管理者ログイン画面へ
             if ($request->is('admin/*') || $request->is('admin')) {
